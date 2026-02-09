@@ -78,21 +78,6 @@ class DlqExampleTest {
         return builder.build();
     }
 
-    private Topology buildTopology() {
-        var builder = new StreamsBuilder();
-        KStream<String, Integer> source = builder.stream(INPUT_TOPIC, Consumed.with(Serdes.String(), Serdes.Integer()));
-        source.split()
-                .branch(
-                        (key, value) -> value % 2 != 0,
-                        Branched.withConsumer(ks -> ks.to(ODD_OUTPUT_TOPIC, Produced.with(Serdes.String(), Serdes.Integer()))
-                        ))
-                .defaultBranch(
-                        Branched.withConsumer(ks -> ks.to(EVEN_OUTPUT_TOPIC, Produced.with(Serdes.String(), Serdes.Integer())))
-                );
-        return builder.build();
-    }
-
-
     public static Properties getProps() {
         Properties props = new Properties();
         props.put(StreamsConfig.APPLICATION_ID_CONFIG, "dlq-example");
