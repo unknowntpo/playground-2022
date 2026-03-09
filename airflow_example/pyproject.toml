@@ -12,3 +12,8 @@ dependencies = [
 dev = [
     "ruff>=0.14.9",
 ]
+
+[tool.uv.workspace]
+members = [
+    "iceberg_parquet",
+]

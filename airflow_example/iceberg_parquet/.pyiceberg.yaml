@@ -1,0 +1,5 @@
+catalog:
+  default:
+    type: sql
+    uri: sqlite:///warehouse/iceberg_catalog.db
+    warehouse: file:///Users/unknowntpo/repo/unknowntpo/playground-2022/airflow_example/iceberg_parquet/warehouse
