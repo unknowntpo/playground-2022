@@ -148,19 +148,7 @@ public class App {
         dlqProducerProps.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         KafkaProducer<String, String> dlqProducer = new KafkaProducer<>(dlqProducerProps);
 
-        ClickEventManualDlqTopology topology = new ClickEventManualDlqTopology((key, value, cause) -> {
-            ProducerRecord<String, String> dlqRecord = new ProducerRecord<>(DLQ_TOPIC, key, value);
-            // Add error metadata headers manually (in 4.2.0 these are added automatically)
-            dlqRecord.headers().add("error.message", cause.getMessage() != null
-                    ? cause.getMessage().getBytes() : "null".getBytes());
-            dlqRecord.headers().add("error.class", cause.getClass().getName().getBytes());
-            try {
-                dlqProducer.send(dlqRecord).get(); // synchronous to highlight ordering concern
-                System.out.println("[ManualDlq] Sent to DLQ (NOT tx-safe): key=" + key);
-            } catch (Exception ex) {
-                System.err.println("[ManualDlq] Failed to send to DLQ: " + ex.getMessage());
-            }
-        });
+        ClickEventManualDlqTopology topology = new ClickEventManualDlqTopology(dlqProducer, DLQ_TOPIC);
         return new KafkaStreams(topology.build(INPUT_TOPIC, OUTPUT_TOPIC), streamsProps);
     }
 }

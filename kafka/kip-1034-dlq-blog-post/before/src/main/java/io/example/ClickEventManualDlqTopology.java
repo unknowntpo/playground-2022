@@ -1,6 +1,8 @@
 package io.example;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.streams.KeyValue;
 import org.apache.kafka.streams.StreamsBuilder;
 import org.apache.kafka.streams.Topology;
@@ -33,10 +35,12 @@ public class ClickEventManualDlqTopology {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final DlqSender dlqSender;
+    private final KafkaProducer<String, String> dlqProducer;
+    private final String dlqTopic;
 
-    public ClickEventManualDlqTopology(DlqSender dlqSender) {
-        this.dlqSender = dlqSender;
+    public ClickEventManualDlqTopology(KafkaProducer<String, String> dlqProducer, String dlqTopic) {
+        this.dlqProducer = dlqProducer;
+        this.dlqTopic = dlqTopic;
     }
 
     public Topology build(String inputTopic, String outputTopic) {
@@ -53,13 +57,35 @@ public class ClickEventManualDlqTopology {
                     return Collections.singletonList(KeyValue.pair(key, processed));
                 } catch (Exception e) {
                     System.err.println("[ManualDlq] Parse error for key=" + key + ": " + e.getMessage());
-                    dlqSender.send(key, value, e);
-                    // Drop the bad record from the main stream
+                    sendToDlq(key, value, e);
                     return Collections.emptyList();
                 }
             })
             .to(outputTopic);
 
         return builder.build();
+    }
+
+    /**
+     * Sends the bad record to DLQ using a standalone producer.
+     *
+     * <p>⚠️ NOT TX-SAFE: If Kafka Streams is configured with processing.guarantee=exactly_once_v2
+     * and the transaction is aborted after this send, the DLQ record has already been flushed to
+     * Kafka. On retry, the same record will be sent to DLQ again → duplicate DLQ entries.
+     * Making this tx-safe would require sharing Streams' internal StreamsProducer,
+     * which is private API — effectively impossible without forking Kafka.
+     */
+    private void sendToDlq(String key, String value, Exception cause) {
+        ProducerRecord<String, String> dlqRecord = new ProducerRecord<>(dlqTopic, key, value);
+        // Add error metadata headers manually (in 4.2.0 these are added automatically)
+        dlqRecord.headers().add("error.message", cause.getMessage() != null
+                ? cause.getMessage().getBytes() : "null".getBytes());
+        dlqRecord.headers().add("error.class", cause.getClass().getName().getBytes());
+        try {
+            dlqProducer.send(dlqRecord).get(); // synchronous to highlight ordering concern
+            System.out.println("[ManualDlq] Sent to DLQ (NOT tx-safe): key=" + key);
+        } catch (Exception ex) {
+            System.err.println("[ManualDlq] Failed to send to DLQ: " + ex.getMessage());
+        }
     }
 }

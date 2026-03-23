@@ -1,8 +1,11 @@
 package io.example;
 
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
-import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.streams.KeyValue;
 import org.apache.kafka.streams.StreamsConfig;
 import org.apache.kafka.streams.TestInputTopic;
@@ -11,29 +14,40 @@ import org.apache.kafka.streams.TopologyTestDriver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 
+@ExtendWith(MockitoExtension.class)
 class ClickEventManualDlqTopologyTest {
 
     private static final String INPUT_TOPIC  = "click-events";
     private static final String OUTPUT_TOPIC = "click-events-output";
+    private static final String DLQ_TOPIC    = "click-events-dlq";
+
+    @Mock
+    KafkaProducer<String, String> mockProducer;
 
     private TopologyTestDriver driver;
     private TestInputTopic<String, String> inputTopic;
     private TestOutputTopic<String, String> outputTopic;
-    private List<Object[]> capturedDlq;
 
+    @SuppressWarnings("unchecked")
     @BeforeEach
-    void setUp() {
-        capturedDlq = new ArrayList<>();
-        DlqSender dlqSender = (k, v, e) -> capturedDlq.add(new Object[]{k, v, e});
+    void setUp() throws Exception {
+        lenient().when(mockProducer.send(any())).thenReturn(mock(Future.class));
 
-        ClickEventManualDlqTopology topology = new ClickEventManualDlqTopology(dlqSender);
+        ClickEventManualDlqTopology topology =
+                new ClickEventManualDlqTopology(mockProducer, DLQ_TOPIC);
 
         Properties props = new Properties();
         props.put(StreamsConfig.APPLICATION_ID_CONFIG, "test-manual-dlq");
@@ -58,20 +72,27 @@ class ClickEventManualDlqTopologyTest {
         List<KeyValue<String, String>> records = outputTopic.readKeyValuesToList();
         assertEquals(1, records.size());
         assertEquals("user=user-1 clicked ad=banner-A count=3", records.get(0).value);
-        assertTrue(capturedDlq.isEmpty());
+        verifyNoInteractions(mockProducer);
     }
 
+    @SuppressWarnings("unchecked")
     @Test
-    void invalidRecord_routedToDlqSender_notInOutput() {
+    void invalidRecord_routedToDlq_notInOutput() {
         inputTopic.pipeInput("user-bad", "NOT_VALID_JSON");
 
         assertTrue(outputTopic.isEmpty());
-        assertEquals(1, capturedDlq.size());
-        assertEquals("user-bad",      capturedDlq.get(0)[0]);
-        assertEquals("NOT_VALID_JSON", capturedDlq.get(0)[1]);
-        assertNotNull(capturedDlq.get(0)[2]);
+
+        ArgumentCaptor<ProducerRecord<String, String>> captor =
+                ArgumentCaptor.forClass(ProducerRecord.class);
+        verify(mockProducer).send(captor.capture());
+
+        ProducerRecord<String, String> dlqRecord = captor.getValue();
+        assertEquals(DLQ_TOPIC,        dlqRecord.topic());
+        assertEquals("user-bad",       dlqRecord.key());
+        assertEquals("NOT_VALID_JSON", dlqRecord.value());
     }
 
+    @SuppressWarnings("unchecked")
     @Test
     void mixedRecords_correctRouting() {
         inputTopic.pipeInput("user-1",   "{\"ad_id\":\"banner-A\",\"count\":3}");
@@ -79,7 +100,10 @@ class ClickEventManualDlqTopologyTest {
         inputTopic.pipeInput("user-bad", "NOT_VALID_JSON");
 
         assertEquals(2, outputTopic.readKeyValuesToList().size());
-        assertEquals(1, capturedDlq.size());
-        assertEquals("user-bad", capturedDlq.get(0)[0]);
+
+        ArgumentCaptor<ProducerRecord<String, String>> captor =
+                ArgumentCaptor.forClass(ProducerRecord.class);
+        verify(mockProducer, times(1)).send(captor.capture());
+        assertEquals("user-bad", captor.getValue().key());
     }
 }
