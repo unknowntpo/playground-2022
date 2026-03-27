@@ -1,0 +1,2 @@
+rootProject.name = 'kip-1034-dlq-blog-post'
+include 'before', 'after'
