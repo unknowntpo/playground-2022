@@ -62,6 +62,20 @@ stream
     .to(outputTopic);
 ```
 
+> **補充：為什麼用 `flatMap` 而不是 `map`？**
+>
+> `map` 是 1-to-1 mapping，每一筆輸入**一定**要回傳一筆輸出，沒有「不回傳」的選項。
+> 壞資料不應該進 output topic，所以我們需要能回傳 0 筆的 operator。
+> `flatMap` 回傳的是 `List`，空 list 就等於把這筆 record 從 output stream 中丟棄。
+>
+> ```
+> valid record   → singletonList(...)  → 輸出 1 筆
+> invalid record → emptyList()         → 輸出 0 筆（消失在 output stream）
+> ```
+>
+> `filter` + `map` 理論上也能丟棄，但 `filter` 裡只能做布林判斷，無法同時把 exception 資訊帶給 DLQ，
+> 且等於要 parse JSON 兩次。`flatMap` 一次 parse 就能同時完成判斷、轉換、送 DLQ 三件事。
+
 `sendToDlq()` 使用獨立的 `KafkaProducer`，在 Streams 的 transaction 之外送出 DLQ record：
 
 ```java
