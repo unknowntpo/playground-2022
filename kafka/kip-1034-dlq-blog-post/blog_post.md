@@ -91,7 +91,10 @@ private void sendToDlq(String key, String value, Exception cause) {
 > **tx-safe 替代方案**：可改用 `Processor` + `context.forward()` 把 DLQ record 路由到
 > topology 內定義的 DLQ sink node，這樣走 `RecordCollectorImpl`（同一個 `StreamsProducer`，
 > 同一個 TX）→ tx-safe for processing errors。
-> 但你必須在 topology 裡為每個錯誤路徑都預先定義 DLQ sink，且仍然無法處理下一種錯誤。
+> 但這個做法有兩個限制：
+> 1. 你必須在 topology 裡為每個可能拋錯的節點都預先硬定義一個 DLQ sink。
+> 2. 仍然無法處理 **Deserialization Error**（Path B）：deserialization 發生在
+>    `consumer.poll()` 之後、任何 `Processor` 執行之前，`context.forward()` 根本來不及介入。
 
 ### Path B：Deserialization Error（在 topology 之前）
 
